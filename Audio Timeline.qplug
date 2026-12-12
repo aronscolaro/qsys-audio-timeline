@@ -1,0 +1,1099 @@
+-- Audio Timeline for Q-SYS Designer. Runtime dependencies are provided by Q-SYS.
+PluginInfo = {
+    Name = "Audio Timeline",
+    Version = "1.0.0.0",
+    BuildVersion = "1.0.0.0",
+    Id = "2a33b961-d15f-4cbf-88a9-9107c41bdb26",
+    Author = "Audio Timeline",
+    Description = "Build a timed sequence from the files on a Q-SYS Core and play it on an Audio Player."
+}
+
+local PAGE_NAMES = { "Timeline", "Backup" }
+local MAX_TIME = 24 * 60 * 60 * 1000
+local MIN_CLIP = 100
+local MAX_CLIPS = 128
+local MAX_PATH = 512
+local GRAPH_WIDTH, GRAPH_HEIGHT = 578, 250
+local TICK = 0.05
+
+function GetColor()
+    return { 39, 67, 92 }
+end
+
+function GetPrettyName()
+    return PluginInfo.Name
+end
+
+function GetPages()
+    return { { name = PAGE_NAMES[1] }, { name = PAGE_NAMES[2] } }
+end
+
+function GetProperties()
+    return {
+        { Name = "Player Connection", Type = "enum", Choices = { "Named Component", "Control Pins" }, Value = "Named Component" },
+        { Name = "Media Folder", Type = "string", Value = "Audio" }
+    }
+end
+
+function GetControls(props)
+    local controls = {}
+    local function add(name, kind, options)
+        local control = { Name = name, ControlType = kind, Count = 1 }
+        for key, value in pairs(options or {}) do control[key] = value end
+        controls[#controls + 1] = control
+    end
+    local function pin(direction)
+        return { UserPin = true, PinStyle = direction }
+    end
+    local function trigger(name, direction)
+        local options = direction and pin(direction) or {}
+        options.ButtonType = "Trigger"
+        add(name, "Button", options)
+    end
+    local function number(name, maximum, direction)
+        local options = direction and pin(direction) or {}
+        options.ControlUnit = name == "Scrub" and "Position" or "Seconds"
+        options.Min, options.Max = 0, maximum
+        add(name, "Knob", options)
+    end
+
+    for _, name in ipairs({ "Play", "Pause", "Stop", "Rewind" }) do trigger(name, "Input") end
+    for _, name in ipairs({ "Refresh", "AddClip", "ApplyClip", "RemoveClip", "GoToClip", "Seek", "TimelineGraphic",
+                            "CopySequence", "RestoreSequence" }) do trigger(name) end
+    for _, name in ipairs({ "Player", "Filter", "Files", "Clip", "ClipFile", "ClipStart", "ClipOffset",
+                            "ClipDuration", "SeekText", "SequenceData", "BackupJson" }) do
+        add(name, "Text", { DefaultValue = "" })
+    end
+    for _, name in ipairs({ "TimeDisplay", "FileCount", "BackupStatus" }) do
+        add(name, "Indicator", { IndicatorType = "Text" })
+    end
+    add("Status", "Indicator", { IndicatorType = "Text", UserPin = true, PinStyle = "Output" })
+    add("Playing", "Indicator", { IndicatorType = "Led", UserPin = true, PinStyle = "Output" })
+    number("Scrub", 1)
+    number("SeekSeconds", MAX_TIME / 1000, "Input")
+    number("PositionSeconds", MAX_TIME / 1000, "Output")
+
+    if props["Player Connection"].Value == "Control Pins" then
+        add("PlayerFile", "Text", pin("Output"))
+        number("PlayerLocation", MAX_TIME / 1000, "Output")
+        trigger("PlayerPlay", "Output")
+        trigger("PlayerStop", "Output")
+        add("PlayerFiles", "Text", pin("Input"))
+    end
+    return controls
+end
+
+function GetControlLayout(props)
+    local layout, graphics = {}, {}
+    local page = props.page_index and props.page_index.Value or 1
+    local ink, muted = { 238, 243, 250 }, { 158, 176, 197 }
+    local background, panel = { 15, 23, 35 }, { 22, 33, 49 }
+    local field, line = { 29, 43, 62 }, { 60, 78, 104 }
+    local accent = { 13, 121, 106 }
+
+    local function box(x, y, width, height, fill, border)
+        graphics[#graphics + 1] = {
+            Type = "GroupBox", Text = "", Position = { x, y }, Size = { width, height },
+            Fill = fill, StrokeColor = line, StrokeWidth = border or 0, ZOrder = -10
+        }
+    end
+
+    local function label(value, x, y, width, height, size, bold, color)
+        graphics[#graphics + 1] = {
+            Type = "Label", Text = value, Position = { x, y }, Size = { width, height },
+            FontSize = size or 13, IsBold = bold or false, Color = color or ink,
+            Fill = color or ink, TextColor = color or ink, HTextAlign = "Left", VTextAlign = "Center"
+        }
+    end
+
+    local function widget(name, style, x, y, width, height, extra)
+        local item = {
+            Style = style, Position = { x, y }, Size = { width, height },
+            Color = field, TextColor = ink, StrokeColor = line, FontSize = 13,
+            CornerRadius = 5, HTextAlign = "Left", Padding = 6
+        }
+        for key, value in pairs(extra or {}) do item[key] = value end
+        layout[name] = item
+    end
+
+    local function button(name, value, x, y, width, color)
+        widget(name, "Button", x, y, width, 34, {
+            ButtonStyle = "Trigger", ButtonVisualStyle = "Flat", Legend = value,
+            Color = color or field, HTextAlign = "Center", IsBold = true, Padding = 2
+        })
+    end
+
+    local function hidden(name, prettyName)
+        layout[name] = { Style = "None", PrettyName = prettyName }
+    end
+
+    box(0, 0, 1100, 540, background)
+    box(0, 0, 1100, 64, panel)
+    if page == 2 then
+        label("Sequence Backup", 20, 10, 420, 44, 25, true)
+        label("Copy the JSON to keep a backup or paste a backup to restore its clips.", 22, 74, 1028, 30, 14, false, muted)
+        widget("BackupJson", "Text", 20, 112, 1060, 334, { WordWrap = true, VTextAlign = "Top" })
+        button("CopySequence", "Load Current Sequence", 20, 466, 182)
+        button("RestoreSequence", "Restore Sequence", 212, 466, 148, accent)
+        widget("BackupStatus", "Text", 380, 466, 700, 34, { TextBoxStyle = "NoBackground" })
+        return layout, graphics
+    end
+
+    box(0, 64, 236, 426, panel, 1)
+    box(836, 64, 264, 426, panel, 1)
+    box(0, 490, 1100, 50, panel, 1)
+
+    label("Audio Timeline", 20, 10, 242, 44, 26, true)
+    button("Rewind", "Rewind", 273, 15, 72)
+    button("Play", "Play", 353, 15, 64, accent)
+    button("Pause", "Pause", 425, 15, 66)
+    button("Stop", "Stop", 499, 15, 64)
+    widget("TimeDisplay", "Text", 584, 9, 230, 46, { FontSize = 28, IsBold = true, TextBoxStyle = "NoBackground" })
+    label("Audio Player", 852, 3, 228, 18, 11, true, muted)
+    widget("Player", "ComboBox", 852, 22, 228, 32)
+
+    label("Core Files", 16, 73, 150, 34, 20, true)
+    button("Refresh", "Refresh", 156, 76, 66)
+    label("Filter Files", 16, 113, 202, 18, 12, true, muted)
+    widget("Filter", "Text", 16, 132, 206, 30)
+    widget("Files", "ListBox", 16, 173, 206, 267)
+    widget("FileCount", "Text", 16, 448, 206, 26, { TextBoxStyle = "NoBackground", TextColor = muted })
+
+    button("AddClip", "+ Add Clip", 250, 76, 111, accent)
+    widget("TimelineGraphic", "Button", 247, 121, GRAPH_WIDTH, GRAPH_HEIGHT, {
+        ButtonStyle = "Trigger", ButtonVisualStyle = "Flat", Color = background,
+        Legend = "Run or emulate the design to open the timeline", Margin = 0, Padding = 0, StrokeWidth = 0
+    })
+    label("Scrub Timeline", 251, 380, 190, 20, 12, true, muted)
+    widget("Scrub", "Fader", 258, 401, 555, 25, { ShowTextbox = false, Color = accent, Padding = 0 })
+    label("Go to Time", 251, 441, 90, 31, 12, true, muted)
+    widget("SeekText", "Text", 341, 441, 146, 31)
+    button("Seek", "Go", 496, 440, 55)
+
+    label("Selected Clip", 852, 73, 230, 34, 20, true)
+    widget("Clip", "ComboBox", 852, 114, 228, 32)
+    label("File", 852, 152, 228, 19, 12, true, muted)
+    widget("ClipFile", "ComboBox", 852, 171, 228, 31)
+    for index, item in ipairs({ { "Timeline Start", "ClipStart" }, { "Start in File", "ClipOffset" }, { "Duration", "ClipDuration" } }) do
+        local y = 213 + (index - 1) * 60
+        label(item[1], 852, y, 228, 18, 12, true, muted)
+        widget(item[2], "Text", 852, y + 19, 228, 30)
+    end
+    button("ApplyClip", "Apply", 852, 395, 108, accent)
+    button("GoToClip", "Go to Clip", 972, 395, 108)
+    button("RemoveClip", "Remove Clip", 852, 439, 228)
+
+    widget("Status", "Text", 16, 495, 1064, 39, { TextBoxStyle = "NoBackground" })
+    hidden("SequenceData", "Sequence Data")
+    hidden("SeekSeconds", "Seek Seconds")
+    hidden("PositionSeconds", "Position Seconds")
+    hidden("Playing", "Playing")
+    if props["Player Connection"].Value == "Control Pins" then
+        hidden("PlayerFile", "Player Wiring~File Name")
+        hidden("PlayerLocation", "Player Wiring~Location")
+        hidden("PlayerPlay", "Player Wiring~Play Trigger")
+        hidden("PlayerStop", "Player Wiring~Stop Trigger")
+        hidden("PlayerFiles", "Player Wiring~All Files")
+    end
+    return layout, graphics
+end
+
+local function integer(value)
+    return type(value) == "number" and value >= 0 and value <= MAX_TIME and value == math.floor(value)
+end
+
+local function parseTime(value)
+    local text = tostring(value or ""):match("^%s*(.-)%s*$")
+    local hours, minutes, seconds = text:match("^(%d+):(%d%d):(%d%d%.?%d*)$")
+    if hours then
+        if tonumber(minutes) >= 60 or tonumber(seconds) >= 60 then return nil end
+        seconds = tonumber(hours) * 3600 + tonumber(minutes) * 60 + tonumber(seconds)
+    else
+        minutes, seconds = text:match("^(%d+):(%d%d%.?%d*)$")
+        if minutes then
+            if tonumber(seconds) >= 60 then return nil end
+            seconds = tonumber(minutes) * 60 + tonumber(seconds)
+        else
+            if not text:match("^%d+%.?%d*$") then return nil end
+            seconds = tonumber(text)
+        end
+    end
+    local milliseconds = math.floor(seconds * 1000 + 0.5)
+    if integer(milliseconds) then return milliseconds end
+end
+
+local function timeText(milliseconds, precise)
+    local seconds = math.floor(milliseconds / 1000)
+    local minutes, remainder = math.floor(seconds / 60), seconds % 60
+    local text = string.format("%02d:%02d", minutes % 60, remainder)
+    if minutes >= 60 then text = string.format("%02d:", math.floor(minutes / 60)) .. text end
+    if precise and milliseconds % 1000 ~= 0 then text = text .. string.format(".%03d", milliseconds % 1000) end
+    return text
+end
+
+local function pathText(value)
+    if type(value) ~= "string" or #value > MAX_PATH or value:find("[%c:]") then return nil end
+    local path = value:gsub("\\", "/"):gsub("/+", "/"):gsub("^/", ""):gsub("/$", "")
+    path = path:gsub("^media/", "")
+    if path == "" or path == "media" then return nil end
+    for part in path:gmatch("[^/]+") do
+        if part == "." or part == ".." then return nil end
+    end
+    if not utf8.len(path) then return nil end
+    return path
+end
+
+local function audioPath(value)
+    local path = pathText(value)
+    if not path then return nil end
+    local ext = path:lower():match("%.([^./]+)$")
+    if ext == "wav" or ext == "mp3" or ext == "flac" then return path, ext end
+end
+
+local function basename(path)
+    return path:match("([^/]+)$") or path
+end
+
+local function endOf(clips)
+    local last = clips[#clips]
+    return last and last.start + last.duration or 0
+end
+
+local function validateClips(clips)
+    if type(clips) ~= "table" or #clips > MAX_CLIPS then return nil, "A sequence can contain up to 128 clips." end
+    local clean, ids = {}, {}
+    for index, clip in pairs(clips) do
+        if type(index) ~= "number" or index < 1 or index > #clips or index % 1 ~= 0 or type(clip) ~= "table" then
+            return nil, "The sequence must contain a list of clips."
+        end
+        local file = audioPath(clip.file)
+        if not file or not integer(clip.id) or clip.id == 0 or ids[clip.id] or
+           not integer(clip.start) or not integer(clip.offset) or not integer(clip.duration) or
+           clip.duration < MIN_CLIP or clip.start + clip.duration > MAX_TIME or clip.offset + clip.duration > MAX_TIME then
+            return nil, "Each clip needs a valid audio path, start, offset and duration of at least 0.100 seconds."
+        end
+        ids[clip.id] = true
+        clean[#clean + 1] = { id = clip.id, file = file, start = clip.start, offset = clip.offset, duration = clip.duration }
+    end
+    if #clean ~= #clips then return nil, "The sequence has a gap in its clip list." end
+    table.sort(clean, function(a, b) return a.start < b.start end)
+    for index = 2, #clean do
+        local previous, current = clean[index - 1], clean[index]
+        if previous.start + previous.duration > current.start then
+            return nil, "Clips on one Audio Player cannot overlap. Move or shorten one of the clips."
+        end
+    end
+    return clean
+end
+
+local function clipAt(clips, position)
+    local low, high = 1, #clips
+    while low <= high do
+        local middle = (low + high) // 2
+        local clip = clips[middle]
+        if position < clip.start then
+            high = middle - 1
+        elseif position >= clip.start + clip.duration then
+            low = middle + 1
+        else
+            return clip
+        end
+    end
+end
+
+local function nextClipId(clips)
+    local used = {}
+    for _, clip in ipairs(clips) do used[clip.id] = true end
+    local id = 1
+    while used[id] do id = id + 1 end
+    return id
+end
+
+local function readMedia(path, reader)
+    local opened, file = pcall(io.open, "media/" .. path, "rb")
+    if not opened or not file then return nil end
+    local ok, result = pcall(reader, file)
+    file:close()
+    if ok then return result end
+end
+
+local function wavInfo(file)
+    local length = file:seek("end")
+    file:seek("set", 0)
+    local header = file:read(12)
+    if not header or #header ~= 12 or header:sub(1, 4) ~= "RIFF" or header:sub(9) ~= "WAVE" then return nil end
+    local limit = math.min(length, 8 + string.unpack("<I4", header, 5))
+    local cursor, format, data, frames = 12, nil, nil, nil
+    for _ = 1, 128 do
+        if cursor + 8 > limit or not file:seek("set", cursor) then break end
+        local chunk = file:read(8)
+        if not chunk or #chunk ~= 8 then break end
+        local kind, size = chunk:sub(1, 4), string.unpack("<I4", chunk, 5)
+        local body = cursor + 8
+        if body + size > limit then return nil end
+        if kind == "fmt " and size >= 16 then
+            local bytes = file:read(math.min(size, 40))
+            local code, channels, rate, _, stride, bits = string.unpack("<I2I2I4I4I2I2", bytes)
+            if code == 0xfffe and #bytes >= 40 then code = string.unpack("<I2", bytes, 25) end
+            local unpackSample
+            if code == 1 and (bits == 8 or bits == 16 or bits == 24 or bits == 32) then
+                unpackSample = bits == 8 and "B" or ("<i" .. (bits // 8))
+            elseif code == 3 and bits == 32 then
+                unpackSample = "<f"
+            end
+            if rate == 0 or stride == 0 or channels == 0 or not unpackSample or stride < channels * (bits // 8) then
+                return nil
+            end
+            format = { rate = rate, channels = channels, stride = stride, bits = bits, unpackSample = unpackSample }
+        elseif kind == "data" and size > 0 then
+            data, frames = body, size
+        end
+        if format and data then
+            format.data, format.frames = data, frames // format.stride
+            format.duration = math.floor(format.frames * 1000 / format.rate)
+            return format.duration > 0 and format or nil
+        end
+        cursor = body + size + size % 2
+    end
+end
+
+local function flacInfo(file)
+    local header = file:read(42)
+    if not header or #header ~= 42 or header:sub(1, 4) ~= "fLaC" or
+       (header:byte(5) & 0x7f) ~= 0 or string.unpack(">I3", header, 6) ~= 34 then return nil end
+    local info = string.unpack(">I8", header, 19)
+    local rate, frames = (info >> 44) & 0xfffff, info & 0xfffffffff
+    if rate > 0 and frames > 0 then return { duration = math.floor(frames * 1000 / rate) } end
+end
+
+-- Bounded reads give an overview of the trimmed PCM region without decoding an entire file.
+local function waveform(file, format, clip)
+    local first = math.floor(clip.offset * format.rate / 1000)
+    local last = math.min(format.frames, math.floor((clip.offset + clip.duration) * format.rate / 1000))
+    if last <= first then return nil end
+    local peaks, bins = {}, 64
+    local channels, bytes = math.min(format.channels, 2), format.bits // 8
+    local divisor = format.unpackSample == "<f" and 1 or 2 ^ (format.bits - 1)
+    for index = 1, bins do
+        local peak = 0
+        for _, part in ipairs({ 0.16, 0.56, 0.87 }) do
+            local frame = math.min(last - 1, first + math.floor((last - first) * (index - 1 + part) / bins))
+            if not file:seek("set", format.data + frame * format.stride) then return nil end
+            local sample = file:read(math.min(last - frame, 8) * format.stride)
+            if not sample then return nil end
+            for start = 1, #sample - format.stride + 1, format.stride do
+                for channel = 0, channels - 1 do
+                    local value = string.unpack(format.unpackSample, sample, start + channel * bytes)
+                    if format.bits == 8 then value = value - 128 end
+                    if value == value then peak = math.max(peak, math.min(1, math.abs(value) / divisor)) end
+                end
+            end
+        end
+        peaks[index] = peak
+    end
+    return peaks
+end
+
+local function xml(text)
+    return (text:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;"))
+end
+
+local function fitText(text, limit)
+    if limit < 2 then return "" end
+    if utf8.len(text) <= limit then return text end
+    local stem = text:match("^(.*)%.[^.]+$")
+    if stem and utf8.len(stem) <= limit then return stem end
+    local cutoff = utf8.offset(text, limit)
+    return cutoff and text:sub(1, cutoff - 1) .. "…" or text
+end
+
+local function timelineScale(duration)
+    for _, seconds in ipairs({ 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400 }) do
+        if seconds * 6000 >= duration then return seconds * 1000 end
+    end
+end
+
+local function drawTimeline(clips, position, step, selected, active, previews, catalog)
+    local width, height = GRAPH_WIDTH, GRAPH_HEIGHT
+    local padding, top, bottom = 14, 34, height - 17
+    local contentWidth = width - 2 * padding
+    local function x(time) return padding + contentWidth * time / (step * 6) end
+    local svg = { string.format('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">', width, height, width, height) }
+    local function add(format, ...) svg[#svg + 1] = string.format(format, ...) end
+    local function text(value, px, py, size, color, anchor, weight)
+        add('<text x="%.1f" y="%d" font-family="sans-serif" font-size="%d" font-weight="%s" text-anchor="%s" fill="%s">%s</text>',
+            px, py, size, weight or "normal", anchor or "start", color, xml(value))
+    end
+    local function line(x1, y1, x2, y2, color)
+        add('<path d="M%.1f %dL%.1f %d" fill="none" stroke="%s"/>', x1, y1, x2, y2, color)
+    end
+
+    add('<rect width="%d" height="%d" rx="6" fill="#0f1723" stroke="#304059"/>', width, height)
+    for index = 0, 6 do
+        local px = x(index * step)
+        local anchor = index == 0 and "start" or (index == 6 and "end" or "middle")
+        text(timeText(index * step), px, 22, 12, "#b5c6da", anchor)
+        line(px, top, px, bottom, "#29384d")
+    end
+    line(padding, top, width - padding, top, "#50617a")
+    if #clips == 0 then
+        text("Select a Core file and add a clip.", width / 2, 128, 14, "#a3b6cc", "middle")
+    end
+
+    local palette = {
+        { "#164d4c", "#68bcb3" }, { "#343971", "#9ba5f8" }, { "#41414c", "#c4bbc9" }
+    }
+    for index, clip in ipairs(clips) do
+        local left, right = x(clip.start), x(clip.start + clip.duration)
+        local space = math.max(1, right - left - 1)
+        local colors = palette[(index - 1) % #palette + 1]
+        if not catalog[clip.file] then colors = { "#4b303b", "#d098a5" } end
+        local stroke = clip.id == selected and "#ececff" or (clip.id == active and "#4fe0c4" or colors[2])
+        add('<rect x="%.1f" y="69" width="%.1f" height="105" rx="%d" fill="%s" stroke="%s" stroke-width="%d"/>',
+            left, space, space > 8 and 5 or 0, colors[1], stroke, clip.id == selected and 2 or 1)
+        if space > 20 then
+            text(fitText(basename(clip.file), math.floor((space - 12) / 8)), left + 6, 92, 13, "#f7f9fd", "start", "bold")
+            local preview = previews[clip.id]
+            local peaks = preview and preview.peaks
+            if type(peaks) == "table" then
+                local bars = {}
+                local count = math.min(#peaks, math.floor((space - 10) / 3))
+                for bar = 1, count do
+                    local center = left + 5 + (bar - 0.5) * (space - 10) / count
+                    local sampled = peaks[math.floor((bar - 0.5) * #peaks / count) + 1]
+                    local amplitude = math.max(1, math.floor(sampled * 27 + 0.5))
+                    bars[#bars + 1] = string.format("M%.1f %dv%d", center, 132 - amplitude, amplitude * 2)
+                end
+                add('<path d="%s" stroke="%s" stroke-width="1.4" fill="none"/>', table.concat(bars), colors[2])
+            else
+                line(left + 5, 132, left + space - 5, 132, colors[2])
+            end
+        end
+    end
+
+    local head = x(position)
+    line(head, top, head, bottom, "#4fe0c4")
+    add('<path d="M%.1f %dH%.1fL%.1f %dZ" fill="#4fe0c4"/>', head - 5, top - 3, head + 5, head, top + 5)
+    svg[#svg + 1] = "</svg>"
+    return table.concat(svg)
+end
+
+local CONTROL_ALIASES = {
+    file = { "filename", "file", "filectrl", "audiofilename", "audiofile" },
+    location = { "location", "seeklocation", "filelocation" },
+    play = { "playtrigger", "play", "starttrigger", "start" },
+    stop = { "stoptrigger", "stop" },
+    files = { "allfiles", "filesarray", "filelist" },
+    root = { "root", "rootdir", "rootdirectory" },
+    status = { "status", "playerstatus" },
+    playing = { "playingled", "playled", "playing", "isplaying", "playstate" }
+}
+
+local function keyFor(value)
+    return (tostring(value or ""):lower():gsub("[^a-z0-9]", ""))
+end
+
+local function namedPlayer(name)
+    local ref = Component.New(name)
+    local info = Component.GetControls(name) or {}
+    local byKey = {}
+    for _, control in pairs(info) do
+        byKey[keyFor(control.Name)] = control
+        if control.PrettyName then byKey[keyFor(control.PrettyName)] = control end
+    end
+    local player = { name = name }
+    for role, aliases in pairs(CONTROL_ALIASES) do
+        for _, alias in ipairs(aliases) do
+            local control = byKey[alias]
+            if control and ((role ~= "play" and role ~= "stop" and role ~= "file" and role ~= "location")
+                or not tostring(control.Direction or ""):lower():find("read only", 1, true)) then
+                player[role] = ref[control.Name]
+                if player[role] then break end
+            end
+        end
+    end
+    if player.file and player.location and player.play and player.stop then return player end
+end
+
+local function playerNames()
+    local names = {}
+    for _, component in pairs(Component.GetComponents()) do
+        if component.Type == "audio_file_player" and component.Name then names[#names + 1] = component.Name end
+    end
+    table.sort(names)
+    return names
+end
+
+local function writeLocation(player, seconds)
+    player.location.Value = seconds
+    player.lastLocation = seconds
+end
+
+local function fileSource(player, folder)
+    local root = player and player.root and pathText(player.root.String) or folder
+    local files, byPath = {}, {}
+
+    local function add(path, command)
+        if byPath[path] then return end
+        files[#files + 1] = path
+        byPath[path] = command
+    end
+
+    if player and player.files then
+        local ok, strings = pcall(function() return player.files.Strings end)
+        if ok and type(strings) == "table" then
+            for _, entry in pairs(strings) do
+                local path = audioPath(entry)
+                if path then
+                    local top = path:match("^([^/]+)/")
+                    local knownMediaFolder = top == "Audio" or top == "Messages" or top == "Preambles" or top == "PageArchives" or top == "Ringtones"
+                    if not knownMediaFolder and path:sub(1, #root + 1) ~= root .. "/" then path = root .. "/" .. path end
+                    if audioPath(path) then
+                        -- For a root-relative entry, put the full path on the File Name pin.
+                        add(path, audioPath(entry) == path and entry or path)
+                    end
+                end
+            end
+        end
+    end
+
+    if #files == 0 and dir then
+        local folders, cursor = { root }, 1
+        while cursor <= #folders do
+            local directory = folders[cursor]
+            cursor = cursor + 1
+            local ok, entries = pcall(dir.get, "media/" .. directory)
+            if ok and entries then
+                for _, entry in ipairs(entries) do
+                    local child = pathText(directory .. "/" .. entry.name)
+                    if child and entry.type == "directory" then
+                        folders[#folders + 1] = child
+                    elseif child and audioPath(child) then
+                        add(child, child)
+                    end
+                end
+            end
+        end
+    end
+    table.sort(files, function(a, b)
+        local left, right = a:lower(), b:lower()
+        if left == right then return a < b end
+        return left < right
+    end)
+    return files, byPath
+end
+
+local function run()
+    local json = require("rapidjson")
+    local controls = Controls
+    local wired = Properties["Player Connection"].Value == "Control Pins"
+    local folder = pathText(Properties["Media Folder"].Value) or "Audio"
+    local clips, files, catalog = {}, {}, {}
+    local infoCache, previews, pendingPreviews = {}, {}, {}
+    local labels, selected = {}, nil
+    local player, current, draft, message
+    local position, duration, step = 0, 0, timelineScale(0)
+    local running, holding, finished = false, false, false
+    local anchorClock, anchorPosition, lastDraw, queuedSeek = 0, 0, 0, nil
+
+    -- Q-SYS timer references must remain global for the lifetime of the script.
+    AudioTimelineClock = Timer.New()
+    AudioTimelineScrub = Timer.New()
+    AudioTimelinePreviews = Timer.New()
+
+    local function status()
+        if message then return message end
+        if finished then return "Sequence complete" end
+        if not player then return "Choose a named Audio Player with Script Access enabled." end
+        if running and current then
+            if current.phase == "loading" then return "Loading " .. basename(current.clip.file) end
+            if current.phase == "playing" or current.phase == "starting" then return "Playing " .. basename(current.clip.file) end
+        end
+        if running then return "Playing timeline · waiting for the next clip" end
+        if position > 0 then return "Ready at " .. timeText(position, true) end
+        if #clips == 0 then return "Select a file to add the first clip." end
+        return "Ready · " .. #clips .. (#clips == 1 and " clip" or " clips")
+    end
+
+    local function outputTime(value)
+        controls.TimeDisplay.String = timeText(value)
+        controls.PositionSeconds.Value = position / 1000
+        controls.Status.String = status()
+        controls.Playing.Boolean = running
+    end
+
+    local function draw()
+        lastDraw = Timer.Now()
+        local displayed = queuedSeek or position
+        outputTime(displayed)
+        if not queuedSeek then controls.Scrub.Position = position / (step * 6) end
+        local active = running and current and current.clip.id or nil
+        local svg = drawTimeline(clips, displayed, step, selected, active, previews, catalog)
+        controls.TimelineGraphic.Legend = json.encode({ DrawChrome = false, IconData = Crypto.Base64Encode(svg) })
+    end
+
+    local function mediaInfo(path)
+        if infoCache[path] == nil then
+            local _, extension = audioPath(path)
+            local reader = extension == "wav" and wavInfo or (extension == "flac" and flacInfo or nil)
+            infoCache[path] = (reader and readMedia(path, reader)) or false
+        end
+        return infoCache[path]
+    end
+
+    local function refreshPreviews()
+        local retained = {}
+        pendingPreviews = {}
+        for _, clip in ipairs(clips) do
+            if catalog[clip.file] and clip.file:lower():sub(-4) == ".wav" then
+                local cached = previews[clip.id]
+                if cached and cached.file == clip.file and cached.offset == clip.offset and cached.duration == clip.duration then
+                    retained[clip.id] = cached
+                else
+                    pendingPreviews[#pendingPreviews + 1] = clip
+                end
+            end
+        end
+        previews = retained
+        if #pendingPreviews > 0 and not running then AudioTimelinePreviews:Start(0.14) end
+    end
+
+    AudioTimelinePreviews.EventHandler = function()
+        local clip = table.remove(pendingPreviews, 1)
+        if not clip then AudioTimelinePreviews:Stop(); return end
+        local format = mediaInfo(clip.file)
+        if format then
+            previews[clip.id] = {
+                file = clip.file, offset = clip.offset, duration = clip.duration,
+                peaks = readMedia(clip.file, function(file) return waveform(file, format, clip) end)
+            }
+            draw()
+        end
+        if #pendingPreviews == 0 then AudioTimelinePreviews:Stop() end
+    end
+
+    local function release()
+        local previous = current
+        current = nil
+        if previous and previous.player then pcall(function() previous.player.stop:Trigger() end) end
+    end
+
+    local function cancelScrub()
+        queuedSeek = nil
+        AudioTimelineScrub:Stop()
+    end
+
+    local function reanchor(now)
+        anchorClock, anchorPosition = now, position
+    end
+
+    local function stop(keepPosition)
+        running, holding, finished = false, false, false
+        cancelScrub()
+        AudioTimelineClock:Stop()
+        release()
+        if not keepPosition then position = 0 end
+        controls.SeekText.String = timeText(position, true)
+        if #pendingPreviews > 0 then AudioTimelinePreviews:Start(0.14) end
+        draw()
+    end
+
+    local function failClip(reason, now)
+        local failed = current
+        release()
+        failed.phase, failed.player = "failed", nil
+        current = failed
+        message = reason .. " · " .. basename(failed.clip.file)
+        holding = false
+        reanchor(now)
+    end
+
+    local function positionNow(now)
+        if running and not holding then
+            local elapsed = math.floor((now - anchorClock) * 1000 + 0.001)
+            position = math.min(duration, math.max(position, anchorPosition + elapsed))
+        end
+    end
+
+    local function updatePlayback(now)
+        positionNow(now)
+        if position >= duration then
+            stop(true)
+            finished = true
+            outputTime(position)
+            return
+        end
+
+        local clip = clipAt(clips, position)
+        if current and (not clip or clip.id ~= current.clip.id or clip.file ~= current.clip.file or
+                        clip.start ~= current.clip.start or clip.offset ~= current.clip.offset) then release() end
+        if not clip then
+            if holding then reanchor(now) end
+            holding = false
+            return
+        end
+        if not current then
+            message = nil
+            local command = catalog[clip.file]
+            current = { clip = clip, phase = "loading", since = now }
+            if not command then failClip("File unavailable on this player", now); return end
+            if not player then failClip("Audio Player unavailable", now); return end
+            local format = infoCache[clip.file]
+            if format and clip.offset + position - clip.start >= format.duration then
+                failClip("Start position is past the end of the file", now)
+                return
+            end
+            local ok = pcall(function()
+                -- The dedicated Audio Player must be idle before a cue is loaded.
+                if not player.playing or player.playing.Boolean then player.stop:Trigger() end
+                player.file.String = command
+            end)
+            if not ok then failClip("Could not load file", now); return end
+            current.player = player
+            return
+        end
+
+        if current.phase == "loading" and now - current.since >= TICK - 0.001 then
+            local actual = audioPath(player.file.String)
+            local fileMatches = not actual or basename(actual) == basename(clip.file)
+            local ready = fileMatches and (not player.status or tonumber(player.status.Value) == 0)
+            if not ready then
+                if now - current.since >= 2 then failClip("Audio Player could not load file", now) end
+                return
+            end
+            local offset = (clip.offset + position - clip.start) / 1000
+            if offset > 0 and player.lastLocation == offset then
+                -- Force an input change when the wired control still holds the last cue's offset.
+                if pcall(writeLocation, player, 0) then
+                    current.since = now
+                else
+                    failClip("Could not set the file position", now)
+                end
+                return
+            end
+            local ok = pcall(function()
+                writeLocation(player, offset)
+                player.play:Trigger()
+            end)
+            if not ok then failClip("Could not start file", now); return end
+            current.phase, current.since = player.playing and "starting" or "playing", now
+            if holding then holding = false; reanchor(now) end
+        elseif current.phase == "starting" then
+            if player.playing.Boolean then
+                current.phase = "playing"
+            elseif now - current.since >= 1 then
+                failClip("Audio Player did not start", now)
+            end
+        elseif current.phase == "playing" and player.playing and not player.playing.Boolean then
+            if clip.start + clip.duration - position > 250 then
+                failClip("Playback ended before the clip's scheduled end", now)
+            else
+                current.phase = "ended"
+            end
+        end
+    end
+
+    local function tick()
+        local now = Timer.Now()
+        updatePlayback(now)
+        if running and now - lastDraw >= 0.19 then draw() end
+    end
+
+    AudioTimelineClock.EventHandler = tick
+
+    local function play()
+        if running then return end
+        if not player or duration == 0 then
+            message = not player and "Select an Audio Player before playback." or "Add a clip before playback."
+            draw()
+            return
+        end
+        if queuedSeek then position = queuedSeek end
+        if position >= duration then position = 0 end
+        finished, message = false, nil
+        cancelScrub()
+        AudioTimelinePreviews:Stop()
+        local now = Timer.Now()
+        running, holding = true, clipAt(clips, position) ~= nil
+        reanchor(now)
+        updatePlayback(now)
+        AudioTimelineClock:Start(TICK)
+        draw()
+    end
+
+    local function seek(value)
+        cancelScrub()
+        local now = Timer.Now()
+        position = math.max(0, math.min(duration, value))
+        controls.SeekText.String = timeText(position, true)
+        message, finished = nil, false
+        if running then
+            local clip = clipAt(clips, position)
+            if clip and current and current.phase == "playing" and clip.id == current.clip.id then
+                local offset = (clip.offset + position - clip.start) / 1000
+                if offset == player.lastLocation or not pcall(writeLocation, player, offset) then release() end
+            else
+                release()
+            end
+            holding = clip ~= nil and current == nil
+            reanchor(now)
+            updatePlayback(now)
+        end
+        draw()
+    end
+
+    AudioTimelineScrub.EventHandler = function()
+        local value = queuedSeek
+        if value then seek(value) else AudioTimelineScrub:Stop() end
+    end
+
+    local function setFileChoices()
+        local choices = {}
+        local filter = controls.Filter.String:lower()
+        for _, path in ipairs(files) do
+            if path:lower():find(filter, 1, true) then choices[#choices + 1] = path end
+        end
+        local previous = controls.Files.String
+        controls.Files.Choices = choices
+        controls.Files.String = ""
+        for _, choice in ipairs(choices) do
+            if choice == previous then controls.Files.String = choice; break end
+        end
+        if controls.Files.String == "" and #choices > 0 then controls.Files.String = choices[1] end
+        controls.FileCount.String = string.format("%d of %d files", #choices, #files)
+        controls.AddClip.IsDisabled = #choices == 0
+    end
+
+    local function selectedClip()
+        for _, clip in ipairs(clips) do
+            if clip.id == selected then return clip end
+        end
+    end
+
+    local function showInspector(keepFields)
+        local clip = draft or selectedClip()
+        local clipLabels, chosen, fileChoices = {}, "", {}
+        labels = {}
+        if draft then clipLabels[1], chosen = "New Clip", "New Clip" end
+        for _, candidate in ipairs(clips) do
+            local label = timeText(candidate.start, true) .. "   " .. basename(candidate.file)
+            clipLabels[#clipLabels + 1], labels[label] = label, candidate.id
+            if candidate.id == selected and not draft then chosen = label end
+        end
+        for _, file in ipairs(files) do fileChoices[#fileChoices + 1] = file end
+        local editedFile = keepFields and controls.ClipFile.String or (clip and clip.file or "")
+        if editedFile ~= "" and not catalog[editedFile] then fileChoices[#fileChoices + 1] = editedFile end
+        controls.Clip.Choices, controls.Clip.String = clipLabels, chosen
+        controls.ClipFile.Choices, controls.ClipFile.String = fileChoices, editedFile
+        if not keepFields then
+            controls.ClipStart.String = clip and timeText(clip.start, true) or ""
+            controls.ClipOffset.String = clip and timeText(clip.offset, true) or ""
+            controls.ClipDuration.String = clip and clip.duration and timeText(clip.duration, true) or ""
+        end
+        for _, name in ipairs({ "ClipFile", "ClipStart", "ClipOffset", "ClipDuration", "ApplyClip", "RemoveClip" }) do
+            controls[name].IsDisabled = not clip
+        end
+        controls.GoToClip.IsDisabled = not clip or draft ~= nil
+    end
+
+    local function setClips(clean)
+        clips, duration = clean, endOf(clean)
+        step = timelineScale(duration)
+        position = math.min(position, duration)
+        if not selectedClip() then selected = clips[1] and clips[1].id or nil end
+        showInspector()
+        refreshPreviews()
+        if running then updatePlayback(Timer.Now()) end
+        draw()
+    end
+
+    local function encodeSequence(clean)
+        local list = #clean == 0 and json.array() or clean
+        return json.encode({ schema = 1, clips = list })
+    end
+
+    local function decodeSequence(text)
+        if #text > MAX_CLIPS * (MAX_PATH * 2 + 200) then return nil, "Sequence backup is too large." end
+        local ok, data = pcall(json.decode, text)
+        if not ok or type(data) ~= "table" or data.schema ~= 1 then return nil, "Expected an Audio Timeline schema 1 backup." end
+        return validateClips(data.clips)
+    end
+
+    local function saveSequence(clean)
+        local ok, encoded = pcall(encodeSequence, clean)
+        if not ok or type(encoded) ~= "string" then return nil, "The sequence could not be encoded." end
+        local saved = pcall(function() controls.SequenceData.String = encoded end)
+        if not saved or controls.SequenceData.String ~= encoded then return nil, "The sequence could not be saved." end
+        return true
+    end
+
+    local function cueFields()
+        local clip = draft or selectedClip()
+        if not clip then return nil, "Select a clip to edit." end
+        local file = audioPath(controls.ClipFile.String)
+        if not file or (not catalog[file] and file ~= clip.file) then return nil, "Choose a file from Core Files." end
+        local start = parseTime(controls.ClipStart.String)
+        local offset = parseTime(controls.ClipOffset.String)
+        local length = parseTime(controls.ClipDuration.String)
+        if not start or not offset or not length or length < MIN_CLIP then
+            return nil, "Enter a start, offset and duration in seconds or MM:SS.mmm. Minimum duration is 0.100 seconds."
+        end
+        local format = catalog[file] and mediaInfo(file)
+        if format and offset + length > format.duration then
+            return nil, "The clip would extend past the file's duration of " .. timeText(format.duration, true) .. "."
+        end
+        return { id = clip.id, file = file, start = start, offset = offset, duration = length }
+    end
+
+    local function editSequence(replacement, removed)
+        local candidate = {}
+        local target = replacement and replacement.id or removed
+        for _, clip in ipairs(clips) do if clip.id ~= target then candidate[#candidate + 1] = clip end end
+        if replacement then candidate[#candidate + 1] = replacement end
+        local clean, errorMessage = validateClips(candidate)
+        if clean then
+            local saved
+            saved, errorMessage = saveSequence(clean)
+            if saved then
+                selected, draft, message = replacement and replacement.id or nil, nil, nil
+                setClips(clean)
+                return
+            end
+        end
+        message = errorMessage
+        outputTime(position)
+    end
+
+    local function refreshPlayer()
+        local previous = player
+        if wired then
+            local name = "Wired Audio Player"
+            controls.Player.Choices, controls.Player.String = { name }, name
+            player = player or { name = name, file = controls.PlayerFile, location = controls.PlayerLocation,
+                                play = controls.PlayerPlay, stop = controls.PlayerStop, files = controls.PlayerFiles }
+        else
+            local names = playerNames()
+            local name = controls.Player.String
+            controls.Player.Choices = names
+            if name == "" and #names == 1 then name = names[1] end
+            local available = false
+            for _, choice in ipairs(names) do if choice == name then available = true; break end end
+            controls.Player.String = available and name or ""
+            if not available then
+                player = nil
+            elseif not player or player.name ~= name then
+                local ok, bound = pcall(namedPlayer, name)
+                player = ok and bound or nil
+                if not player then message = "Audio Player controls unavailable. Enable Script Access or use Control Pins mode." end
+            end
+        end
+        if previous ~= player and running then stop(true) end
+        files, catalog = fileSource(player, folder)
+        infoCache, previews = {}, {}
+        setFileChoices()
+        showInspector(true)
+        refreshPreviews()
+        draw()
+    end
+
+    controls.Play.EventHandler = play
+    controls.Pause.EventHandler = function()
+        if not running then return end
+        positionNow(Timer.Now())
+        message = "Paused at " .. timeText(position, true)
+        stop(true)
+    end
+    controls.Stop.EventHandler = function() message = nil; stop(false) end
+    controls.Rewind.EventHandler = function() seek(0) end
+    controls.Seek.EventHandler = function()
+        local value = parseTime(controls.SeekText.String)
+        if not value then message = "Enter seconds or MM:SS.mmm."; outputTime(position); return end
+        seek(value)
+    end
+    controls.SeekSeconds.EventHandler = function(control) seek(math.floor(control.Value * 1000 + 0.5)) end
+    controls.Scrub.EventHandler = function(control)
+        queuedSeek = math.min(duration, math.floor(control.Position * step * 6 + 0.5))
+        AudioTimelineScrub:Stop()
+        AudioTimelineScrub:Start(0.1)
+        controls.TimeDisplay.String = timeText(queuedSeek)
+    end
+    controls.Refresh.EventHandler = function() message = nil; refreshPlayer() end
+    controls.Player.EventHandler = controls.Refresh.EventHandler
+    if wired then controls.PlayerFiles.EventHandler = controls.Refresh.EventHandler end
+    controls.Filter.EventHandler = setFileChoices
+    controls.AddClip.EventHandler = function()
+        local file = controls.Files.String
+        if not catalog[file] then message = "Select a Core file first."; outputTime(position); return end
+        if #clips >= MAX_CLIPS then message = "A sequence can contain up to 128 clips."; outputTime(position); return end
+        local format = mediaInfo(file)
+        draft = { id = nextClipId(clips), file = file, start = duration, offset = 0,
+                  duration = format and math.min(format.duration, MAX_TIME - duration) or nil }
+        message = "Set the clip timing and choose Apply."
+        showInspector()
+        draw()
+    end
+    controls.Clip.EventHandler = function(control)
+        if control.String == "New Clip" and draft then return end
+        selected, draft, message = labels[control.String], nil, nil
+        showInspector()
+        draw()
+    end
+    controls.ClipFile.EventHandler = function(control)
+        if draft and catalog[control.String] then
+            local format = mediaInfo(control.String)
+            draft.file = control.String
+            controls.ClipDuration.String = format and timeText(format.duration, true) or ""
+        end
+    end
+    controls.ApplyClip.EventHandler = function()
+        local clip, errorMessage = cueFields()
+        if clip then editSequence(clip); return end
+        message = errorMessage
+        outputTime(position)
+    end
+    controls.RemoveClip.EventHandler = function()
+        if draft then draft, message = nil, nil; showInspector(); draw(); return end
+        if selected then editSequence(nil, selected) end
+    end
+    controls.GoToClip.EventHandler = function()
+        local clip = not draft and selectedClip()
+        if clip then seek(clip.start) end
+    end
+    controls.CopySequence.EventHandler = function()
+        controls.BackupJson.String = encodeSequence(clips)
+        controls.BackupStatus.String = "Current sequence loaded. Select and copy the JSON."
+    end
+    controls.RestoreSequence.EventHandler = function()
+        local clean, errorMessage = decodeSequence(controls.BackupJson.String)
+        local saved
+        if clean then saved, errorMessage = saveSequence(clean) end
+        if saved then
+            draft, selected, message = nil, nil, nil
+            stop(false)
+            setClips(clean)
+        end
+        controls.BackupStatus.String = saved and "Sequence restored." or errorMessage
+    end
+    controls.SequenceData.EventHandler = function(control)
+        local clean, errorMessage
+        if control.String == "" then clean = {} else clean, errorMessage = decodeSequence(control.String) end
+        if clean then
+            draft, selected, message = nil, nil, nil
+            stop(false)
+            setClips(clean)
+        else
+            message = errorMessage
+            outputTime(position)
+        end
+    end
+
+    controls.SeekText.String = "00:00"
+    local stored = controls.SequenceData.String
+    if stored ~= "" then
+        local clean = decodeSequence(stored)
+        if clean then setClips(clean) else message = "Saved sequence unreadable. Restore a valid backup in the Backup tab." end
+    end
+    refreshPlayer()
+end
+
+if Controls then run() end
