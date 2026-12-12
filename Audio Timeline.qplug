@@ -4,7 +4,7 @@ PluginInfo = {
     Version = "1.0.0.0",
     BuildVersion = "1.0.0.0",
     Id = "2a33b961-d15f-4cbf-88a9-9107c41bdb26",
-    Author = "Audio Timeline",
+    Author = "Aron Scolaro",
     Description = "Build a timed sequence from the files on a Q-SYS Core and play it on an Audio Player."
 }
 
