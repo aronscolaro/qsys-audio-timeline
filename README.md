@@ -1,15 +1,36 @@
 # Audio Timeline for Q‑SYS
 
-<!-- current-main-package -->
-**Developed by Aron Scolaro** · [GPLv3](LICENSE) · Version 1.0.1
+![Version 1.0.1](docs/badges/version.svg) ![Q-SYS Designer 10.5.1 F6](docs/badges/designer.svg) [![License GPLv3](docs/badges/license.svg)](LICENSE)
 
-[Download the current Q-SYS package](https://github.com/aronscolaro/qsys-audio-timeline/raw/refs/heads/main/downloads/qsys-audio-timeline.zip) · [SHA-256](downloads/SHA256SUMS.txt)
+Arrange files from a Q-SYS Core into a timed sequence. Audio Timeline manages the clips, while a standard Audio Player handles playback and audio routing.
 
-Install the files in `Plugins/`. The archive includes the corresponding editable code in `Source/`. Install only one format for each plugin ID.
+[![Download Q-SYS ZIP](docs/badges/download.svg)](https://github.com/aronscolaro/qsys-audio-timeline/raw/refs/heads/main/downloads/qsys-audio-timeline.zip)　[SHA-256](downloads/SHA256SUMS.txt)　·　**Developed by Aron Scolaro**　·　[aronscolaro.com](https://aronscolaro.com)
 
-The Timeline and Backup labels now use transparent backgrounds, including file selection, clip editing and the backup instructions.
+![Empty Audio Timeline with Core Files, transport and clip editor](docs/images/audio-timeline-01-timeline.png)
 
-Audio Timeline is an English-language Q‑SYS Designer plugin that sequences files from a Core on a standard Audio Player. The plugin handles file selection, cue timing and transport. The Audio Player handles the audio signal and keeps its normal routing in the schematic.
+The timeline starts empty. Select a named Audio Player to list its files and add your first clip.
+
+Set **Script Access** on the player, select it in the panel and use **Add Clip**. Export the sequence before editing it on another system.
+
+Extract the ZIP and install **Plugins/Audio-Timeline.qplugx**. Keep one installed copy per plugin ID.
+
+## Panels and properties
+
+Captured in Q-SYS Designer 10.5.1 on Windows in local emulation (F6).
+
+<details>
+<summary>Player connection and media folder</summary>
+
+![Audio Timeline properties for a named player and Audio folder](docs/images/audio-timeline-properties.png)
+
+</details>
+
+<details>
+<summary>Sequence backup</summary>
+
+![Sequence Backup with JSON export and restore controls](docs/images/audio-timeline-02-backup.png)
+
+</details>
 
 ## Install and connect
 
