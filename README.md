@@ -1,12 +1,19 @@
 # Audio Timeline for Q‑SYS
 
-Audio Timeline is an English-language Q‑SYS Designer plugin that sequences files from a Core on a standard Audio Player. The plugin handles file selection, cue timing and transport. The Audio Player handles the audio signal and keeps its normal routing in the schematic.
+<!-- current-main-package -->
+**Developed by Aron Scolaro** · [GPLv3](LICENSE) · Version 1.0.1
 
-[Download Audio Timeline (.qplugx)](https://github.com/aronscolaro/qsys-audio-timeline/releases/latest/download/Audio-Timeline.qplugx)
+[Download the current Q-SYS package](https://github.com/aronscolaro/qsys-audio-timeline/raw/refs/heads/main/downloads/qsys-audio-timeline.zip) · [SHA-256](downloads/SHA256SUMS.txt)
+
+Install the files in `Plugins/`. The archive includes the corresponding editable code in `Source/`. Install only one format for each plugin ID.
+
+The Timeline and Backup labels now use transparent backgrounds, including file selection, clip editing and the backup instructions.
+
+Audio Timeline is an English-language Q‑SYS Designer plugin that sequences files from a Core on a standard Audio Player. The plugin handles file selection, cue timing and transport. The Audio Player handles the audio signal and keeps its normal routing in the schematic.
 
 ## Install and connect
 
-1. Download and open **Audio-Timeline.qplugx** on the Windows computer running Q‑SYS Designer. The component appears under **Schematic Elements → Plugins**. [Q‑SYS plugin installation](https://support.qsys.com/en_US/application-notes/how-to-%7C-installing-custom-plugins-to-q-sys-designer)
+1. Extract the archive and open **Plugins/Audio-Timeline.qplugx** on the Windows computer running Q‑SYS Designer. The component appears under **Schematic Elements → Plugins**. [Q‑SYS plugin installation](https://support.qsys.com/en_US/application-notes/how-to-%7C-installing-custom-plugins-to-q-sys-designer)
 2. Place **Audio Timeline** and an **Audio Player** in the design. Connect the Audio Player outputs to the existing audio path. Configure the player for individual files and turn off its **Loop** and **Auto-Play** controls.
 3. Give the Audio Player a unique **Code Name**, such as `MusicPlayer`, and set **Script Access** to **Script** or **All**. Leave **Player Connection** set to **Named Component** on Audio Timeline. For pin-based integration, use the wiring below. [Q‑SYS named component access](https://help.qsys.com/Content/Control_Scripting/Using_Lua_in_Q-Sys/Component.htm)
 4. Upload audio to **Core Manager → Files → Audio** or a subfolder. Run the design on the Core, open Audio Timeline and choose the player from the **Audio Player** menu at the top. Use **Refresh** after uploading or renaming files. [Q‑SYS Audio Player](https://help.qsys.com/Content/Schematic_Library/audio_file_player.htm)

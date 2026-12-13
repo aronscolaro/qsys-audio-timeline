@@ -1,8 +1,10 @@
+-- Developed by Aron Scolaro
+-- SPDX-License-Identifier: GPL-3.0-only
 -- Audio Timeline for Q-SYS Designer. Runtime dependencies are provided by Q-SYS.
 PluginInfo = {
     Name = "Audio Timeline",
-    Version = "1.0.0.0",
-    BuildVersion = "1.0.0.0",
+    Version = "1.0.1.0",
+    BuildVersion = "1.0.1.0",
     Id = "2a33b961-d15f-4cbf-88a9-9107c41bdb26",
     Author = "Aron Scolaro",
     Description = "Build a timed sequence from the files on a Q-SYS Core and play it on an Audio Player."
@@ -102,7 +104,7 @@ function GetControlLayout(props)
         graphics[#graphics + 1] = {
             Type = "Label", Text = value, Position = { x, y }, Size = { width, height },
             FontSize = size or 13, IsBold = bold or false, Color = color or ink,
-            Fill = color or ink, TextColor = color or ink, HTextAlign = "Left", VTextAlign = "Center"
+            HTextAlign = "Left", VTextAlign = "Center"
         }
     end
 
@@ -127,8 +129,9 @@ function GetControlLayout(props)
         layout[name] = { Style = "None", PrettyName = prettyName }
     end
 
-    box(0, 0, 1100, 540, background)
+    box(0, 0, 1100, 570, background)
     box(0, 0, 1100, 64, panel)
+    label("Developed by Aron Scolaro  ·  GPLv3", 16, 544, 520, 21, 12, false, muted)
     if page == 2 then
         label("Sequence Backup", 20, 10, 420, 44, 25, true)
         label("Copy the JSON to keep a backup or paste a backup to restore its clips.", 22, 74, 1028, 30, 14, false, muted)
